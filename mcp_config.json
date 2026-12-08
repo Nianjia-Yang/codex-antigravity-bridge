@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "codex-chat": {
+      "command": "python",
+      "args": [
+        "-X",
+        "utf8",
+        "-u",
+        "skills/codex-chat/mcp_server.py"
+      ]
+    }
+  }
+}
