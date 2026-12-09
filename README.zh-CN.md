@@ -2,10 +2,10 @@
   <img src="assets/logo.svg" alt="Codex Chat Logo" width="88" height="88" />
 </p>
 
-<h1 align="center">codex-desktop-mcp</h1>
+<h1 align="center">codex-antigravity-bridge</h1>
 
 <p align="center">
-  零外部依赖的本地 MCP Server 与 Google Antigravity 插件：直接读写并接力<strong>本机 OpenAI Codex 桌面版（GUI）已有的聊天线程</strong>。
+  在 OpenAI Codex 桌面版和 Google Antigravity App 之间双向读取已有对话、后台发送消息。
 </p>
 
 <p align="center">
@@ -18,7 +18,12 @@
 
 大多数社区 `codex-mcp` 封装都是通过 `codex exec` 启动全新的无头命令行会话，你在 Codex 桌面端窗口里看不到上下文，也很难随时接管。
 
-**`codex-desktop-mcp`** 直接对接本机 **Codex 桌面版里已有的项目与聊天**：
+| 从哪里发起 | 使用的工具 | 可以联系的对话 |
+|---|---|---|
+| Antigravity 或其他 stdio MCP 客户端 | `codex-chat` MCP 工具 | 本机 Codex 桌面版已有聊天 |
+| Codex 桌面版 | `antigravity-chat` 技能 | 本机反重力 App 已有聊天，支持跨项目指定目标 |
+
+`codex-chat` 插件用于读取和联系 Codex 桌面版里的已有聊天。
 
 - **只读读取桌面端本地状态**：以只读模式查询 `~/.codex/state_5.sqlite` 和 `~/.codex/sessions/*.jsonl`，支持列出已登记项目、按标题搜索聊天以及向上翻页读取历史消息。
 - **直接往桌面端现有对话入队续聊**：调用 Codex 桌面版自带的 `codex queue --thread <id> --message=... --resume`，把任务直接排进已有线程，桌面端实时可见完整回复，人机可随时接力。
@@ -44,8 +49,8 @@
 ### 方式一：安装为 Google Antigravity 全局插件（Windows）
 
 ```powershell
-git clone https://github.com/Nianjia-Yang/codex-desktop-mcp.git
-cd codex-desktop-mcp
+git clone https://github.com/Nianjia-Yang/codex-antigravity-bridge.git
+cd codex-antigravity-bridge
 .\install.ps1
 ```
 
@@ -72,7 +77,7 @@ cd codex-desktop-mcp
         "-X",
         "utf8",
         "-u",
-        "/path/to/codex-desktop-mcp/skills/codex-chat/mcp_server.py"
+        "/path/to/codex-antigravity-bridge/skills/codex-chat/mcp_server.py"
       ]
     }
   }
@@ -80,6 +85,18 @@ cd codex-desktop-mcp
 ```
 
 如果你的 Codex 数据目录不在默认 `~/.codex`，可在配置中通过 `env.CODEX_HOME` 指定。
+
+### 从 Codex 联系反重力 App（Windows）
+
+在克隆好的仓库中运行 `.\install.ps1 -IncludeAntigravityChat` 可安装两个方向的工具。如果只需要 Codex 侧的技能和反重力后台投递程序，运行：
+
+```powershell
+python -X utf8 install_antigravity_chat.py
+```
+
+如果反重力装在自定义目录，给 Python 安装命令加上 `--language-server "C:\path\to\Antigravity\resources\bin\language_server.exe"`。技能安装到 `$CODEX_HOME/skills`，默认是 `~/.codex/skills`。安装器还会在 `~/.gemini/config` 注册名为 `codex-chat-delivery` 的 sidecar。两者均使用 Python 标准库。
+
+在 Codex 里可以直接说：“用 antigravity-chat 读取反重力『研究』项目里《论文审阅》的最近三条消息。”要发送时，指定项目、聊天和正文。读取使用本机已保存的 App 对话记录。发送时保持反重力运行，sidecar 会在后台投递，不占用前台。回执表示接口已接收，再读原聊天可核对送达和答复。需要关闭投递时，在反重力里停用该 sidecar。[Google 官方 sidecar 说明](https://antigravity.google/docs/sidecars/)
 
 ## 运行测试
 
