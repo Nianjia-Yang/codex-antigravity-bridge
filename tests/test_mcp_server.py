@@ -1,4 +1,4 @@
-"""Unit and stdio JSON-RPC integration tests for codex-desktop-mcp."""
+"""Unit and stdio JSON-RPC integration tests for the Codex Chat MCP server."""
 
 from __future__ import annotations
 

@@ -2,10 +2,10 @@
   <img src="assets/logo.svg" alt="Codex Chat Logo" width="88" height="88" />
 </p>
 
-<h1 align="center">codex-desktop-mcp</h1>
+<h1 align="center">codex-antigravity-bridge</h1>
 
 <p align="center">
-  Zero-dependency local MCP server &amp; Google Antigravity plugin for reading and messaging <strong>existing OpenAI Codex Desktop GUI threads</strong>.
+  Read and message existing chats in either direction between OpenAI Codex Desktop and Google Antigravity App.
 </p>
 
 <p align="center">
@@ -18,7 +18,12 @@
 
 Most Codex MCP bridges spawn a brand-new, headless `codex exec` subprocess that never appears in your Codex Desktop window.
 
-**`codex-desktop-mcp`** connects directly to your **existing Codex Desktop projects and live GUI chats**:
+| Start in | Use | Target |
+|---|---|---|
+| Antigravity or another stdio MCP client | `codex-chat` MCP tools | An existing local Codex Desktop chat |
+| Codex Desktop | `antigravity-chat` skill | An existing local Antigravity App chat, including one in another project |
+
+The `codex-chat` plugin connects to your existing Codex Desktop projects and chats:
 
 - **Read-only local state inspection**: Queries `~/.codex/state_5.sqlite` (read-only mode) and `~/.codex/sessions/*.jsonl` to list registered projects, search chats by title, and read paginated thread history.
 - **Live GUI thread handoff**: Queues follow-up messages straight into an existing Codex Desktop thread via `codex queue --thread <id> --message=... --resume`, so you can watch Codex reply inside the Codex Desktop UI and seamlessly take over at any time.
@@ -44,8 +49,8 @@ Most Codex MCP bridges spawn a brand-new, headless `codex exec` subprocess that 
 ### Option 1: Install as a Google Antigravity Plugin (Windows)
 
 ```powershell
-git clone https://github.com/Nianjia-Yang/codex-desktop-mcp.git
-cd codex-desktop-mcp
+git clone https://github.com/Nianjia-Yang/codex-antigravity-bridge.git
+cd codex-antigravity-bridge
 .\install.ps1
 ```
 
@@ -72,7 +77,7 @@ Add the following to your client's MCP configuration (`mcp_config.json`, `claude
         "-X",
         "utf8",
         "-u",
-        "/absolute/path/to/codex-desktop-mcp/skills/codex-chat/mcp_server.py"
+        "/absolute/path/to/codex-antigravity-bridge/skills/codex-chat/mcp_server.py"
       ]
     }
   }
@@ -81,7 +86,19 @@ Add the following to your client's MCP configuration (`mcp_config.json`, `claude
 
 If your Codex data directory is in a non-default location, set the `CODEX_HOME` environment variable in the server entry.
 
-## Architecture & Safety Notes
+### From Codex to Antigravity App (Windows)
+
+From the cloned repository, install both directions with `.\install.ps1 -IncludeAntigravityChat`. To install only the Codex skill and the Antigravity delivery sidecar, run:
+
+```powershell
+python -X utf8 install_antigravity_chat.py
+```
+
+For a custom App installation, pass `--language-server "C:\path\to\Antigravity\resources\bin\language_server.exe"` to the Python installer. It installs the skill under `$CODEX_HOME/skills` (default `~/.codex/skills`) and registers the `codex-chat-delivery` sidecar in `~/.gemini/config`. Both components use Python's standard library.
+
+In Codex, ask: **“Use antigravity-chat to read the last three messages in the Antigravity project Research, chat Manuscript review.”** To send, specify the recipient and text. The skill reads saved App transcripts and sends via the App's background sidecar. Keep Antigravity running for delivery. A receipt records submission; reading the same chat confirms the message and any reply. To turn off delivery, disable the sidecar in Antigravity. [Google's sidecar documentation](https://antigravity.google/docs/sidecars/)
+
+## Codex MCP implementation
 
 - SQLite is always opened strictly read-only (`?mode=ro`) with a 5-second lock timeout so it never corrupts or blocks Codex Desktop's WAL database.
 - Rollout `.jsonl` paths are validated to reside inside `~/.codex/sessions` or `~/.codex/archived_sessions` and match the target thread ID.

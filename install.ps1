@@ -1,17 +1,21 @@
 <#
 .SYNOPSIS
-Install codex-desktop-mcp as a global Google Antigravity plugin.
+Install the Codex Chat plugin for Google Antigravity.
 
 .PARAMETER PythonPath
 Optional absolute path to python.exe. Defaults to auto-detecting python on PATH.
 
 .PARAMETER PluginDir
 Optional installation path. Defaults to ~/.gemini/config/plugins/codex-chat.
+
+.PARAMETER IncludeAntigravityChat
+Also install the antigravity-chat skill for Codex and enable background delivery.
 #>
 [CmdletBinding()]
 param(
     [string]$PythonPath = "",
-    [string]$PluginDir = (Join-Path $env:USERPROFILE ".gemini\config\plugins\codex-chat")
+    [string]$PluginDir = (Join-Path $env:USERPROFILE ".gemini\config\plugins\codex-chat"),
+    [switch]$IncludeAntigravityChat
 )
 
 $ErrorActionPreference = "Stop"
@@ -60,5 +64,9 @@ $McpConfig = @{
 )
 
 Write-Host "Installed Codex Chat plugin to: $PluginDir"
+if ($IncludeAntigravityChat) {
+    & $PythonPath -X utf8 (Join-Path $RepoRoot "install_antigravity_chat.py")
+    if ($LASTEXITCODE -ne 0) { throw "antigravity-chat installation failed." }
+}
 Write-Host "Python executable: $PythonPath"
 Write-Host "Next: restart or open a new Antigravity conversation, and click 'Always allow' once per tool."
