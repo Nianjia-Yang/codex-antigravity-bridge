@@ -1,4 +1,4 @@
-"""Read local Antigravity App transcripts and deliver to an existing App conversation."""
+"""Read, create, and message Antigravity App conversations."""
 
 import argparse
 import json
@@ -119,7 +119,10 @@ def read_chat(row, limit, before):
                 role, text = "assistant", event["content"]
             else:
                 continue
-            messages.append(dict(role=role, text=text, time=event.get("created_at")))
+            message = dict(role=role, text=text, time=event.get("created_at"))
+            if role == "assistant" and event.get("model"):
+                message["model"] = event["model"]
+            messages.append(message)
     if limit <= 0 or (before is not None and before < 0):
         raise ValueError("分页范围无效。")
     end = len(messages) if before is None else min(len(messages), before)
@@ -131,6 +134,31 @@ def queue_db(mode):
     return sqlite3.connect(BROKER.as_uri() + "?mode=" + mode, uri=True, timeout=8)
 
 
+def app_model(model, effort):
+    if effort is None:
+        return model
+    # agentapi accepts a variant ID, unlike the separate effort flag in the CLI.
+    levels = {
+        "gemini-4-hydrogen": {"low", "medium", "high", "xhigh"},
+        "gemini-4-neon": {"low", "medium", "high", "xhigh"},
+        "gemini-4-carbon": {"low", "medium", "high"},
+    }
+    if model not in levels or effort not in levels[model]:
+        raise ValueError("Use a supported Gemini base model and effort, or pass the exact App variant ID with --model alone.")
+    return f"{model}-{effort}"
+
+
+def bound_project(expected):
+    config = json.loads((GEMINI / "config/config.json").read_text(encoding="utf-8-sig"))
+    pid = config.get("sidecars", {}).get("codex-chat-delivery", {}).get("projectId")
+    if not pid:
+        raise ValueError("Select a project for the codex-chat-delivery sidecar in Antigravity.")
+    label = project_map().get(pid) or pid
+    if expected and expected not in (label, pid):
+        raise ValueError(f"New chats are created in the sidecar project: {label}.")
+    return label
+
+
 def worker():
     if not os.environ.get("ANTIGRAVITY_LS_ADDRESS"):
         raise ValueError("请由反重力 App 的 sidecar 运行投递程序。")
@@ -139,6 +167,7 @@ def worker():
         db.executescript(
             """
             CREATE TABLE IF NOT EXISTS health (id INTEGER PRIMARY KEY, heartbeat REAL);
+            CREATE TABLE IF NOT EXISTS worker_v3_health (id INTEGER PRIMARY KEY, heartbeat REAL);
             CREATE TABLE IF NOT EXISTS jobs
               (id TEXT PRIMARY KEY, action TEXT, chat TEXT, body TEXT, created REAL, status TEXT, detail TEXT);
         """
@@ -149,6 +178,7 @@ def worker():
             if now - beat >= 4:
                 with db:
                     db.execute("INSERT OR REPLACE INTO health VALUES (1,?)", (now,))
+                    db.execute("INSERT OR REPLACE INTO worker_v3_health VALUES (1,?)", (now,))
                     db.execute(
                         "UPDATE jobs SET status='expired',body=NULL WHERE status='waiting' AND created<?",
                         (now - 60,),
@@ -171,11 +201,19 @@ def worker():
                 continue
             jid, action, cid, body = job
             try:
-                uuid.UUID(cid)
+                if action != "create":
+                    uuid.UUID(cid)
                 if action == "probe":
                     args = ["get-conversation-metadata", cid]
                 elif action == "send" and isinstance(body, str) and body.strip():
                     args = ["send-message", "--as-user", cid, body]
+                elif action in ("create", "send_selected"):
+                    spec = json.loads(body)
+                    pin = ["--model=" + spec["model"]] if spec.get("model") else []
+                    if action == "create":
+                        args = ["new-conversation", "--title=" + spec["title"], *pin, "--", spec["message"]]
+                    else:
+                        args = ["send-message", "--as-user", *pin, cid, spec["message"]]
                 else:
                     raise ValueError("无效的投递操作。")
                 proc = subprocess.run(
@@ -194,14 +232,21 @@ def worker():
                     state = "error"
                     detail = str(err or proc.stderr.decode("utf-8", "replace") or stdout)[:500]
                 else:
-                    state = "submitted" if action == "send" else "reachable"
+                    state = "reachable" if action == "probe" else "submitted"
                     detail = ""
+                    if action == "create":
+                        value = (reply.get("conversationId") or reply.get("conversation_id")) if isinstance(reply, dict) else None
+                        ids = set(re.findall(r"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", str(value or stdout)))
+                        if len(ids) == 1:
+                            cid = ids.pop()
+                        else:
+                            state, detail = "uncertain", "Check the App list by title before retrying."
             except subprocess.TimeoutExpired:
                 state, detail = "uncertain", "agentapi 超时，请核对对话后再决定是否重发。"
-            except (OSError, ValueError) as exc:
+            except (KeyError, TypeError, OSError, ValueError) as exc:
                 state, detail = "error", str(exc)
             with db:
-                db.execute("UPDATE jobs SET status=?,detail=? WHERE id=?", (state, detail, jid))
+                db.execute("UPDATE jobs SET chat=?,status=?,detail=? WHERE id=?", (cid, state, detail, jid))
 
 
 def request(action, row, body):
@@ -216,18 +261,25 @@ def request(action, row, body):
             beat = db.execute("SELECT heartbeat FROM health WHERE id=1").fetchone()
             if not beat or time.time() - beat[0] > 30:
                 raise ValueError("App 的投递 sidecar 当前离线。")
+            if action in ("create", "send_selected"):
+                installed = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_v3_health'"
+                ).fetchone()
+                capable = installed and db.execute("SELECT heartbeat FROM worker_v3_health WHERE id=1").fetchone()
+                if not capable or time.time() - capable[0] > 30:
+                    raise ValueError("Restart the updated codex-chat-delivery sidecar in Antigravity.")
             db.execute(
                 "INSERT INTO jobs VALUES (?,?,?,?,?,'waiting','')",
-                (jid, action, row["id"], body, time.time()),
+                (jid, action, row.get("id"), body, time.time()),
             )
         deadline = time.monotonic() + 32
         while time.monotonic() < deadline:
-            state, detail = db.execute(
-                "SELECT status,detail FROM jobs WHERE id=?", (jid,)
+            state, detail, cid = db.execute(
+                "SELECT status,detail,chat FROM jobs WHERE id=?", (jid,)
             ).fetchone()
             if state not in ("waiting", "dispatching"):
                 if state in ("submitted", "reachable"):
-                    return dict(**row, receipt=jid, status=state)
+                    return {**row, "id": cid, "receipt": jid, "status": state}
                 raise ValueError(f"{jid} {state}: {detail}")
             time.sleep(0.4)
         return dict(**row, receipt=jid, status="pending; check the receipt before retrying")
@@ -238,16 +290,21 @@ def run():
     p.add_argument("--project", help="Exact project name, project ID, or workspace path")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list").add_argument("--search", default="")
-    for cmd in ["read", "probe", "send"]:
+    for cmd in ["read", "probe", "send", "create"]:
         s = sub.add_parser(cmd)
-        s.add_argument("target", help="Exact title or conversation ID")
+        if cmd == "create":
+            s.add_argument("--title", required=True)
+        else:
+            s.add_argument("target", help="Exact title or conversation ID")
         if cmd == "read":
             s.add_argument("--limit", type=int, default=10)
             s.add_argument("--before", type=int)
-        if cmd == "send":
+        if cmd in ("create", "send"):
             s.add_argument("--message", required=True)
+            s.add_argument("--model", help="Antigravity tier or exact model/variant ID")
+            s.add_argument("--effort", choices=("low", "medium", "high", "xhigh"))
     sub.add_parser("receipt").add_argument("id")
-    sub.add_parser("worker")
+    sub.add_parser("worker").add_argument("--protocol", choices=["3"], default="3")
     a = p.parse_args()
     if a.cmd == "worker":
         return worker()
@@ -259,12 +316,23 @@ def run():
         if not result:
             raise ValueError("找不到此回执。")
         return dict(chat=result[0], status=result[1], detail=result[2])
+    if a.cmd in ("create", "send"):
+        if not a.message.strip():
+            raise ValueError("Provide a nonempty message.")
+        model = app_model(a.model, a.effort)
+        if a.cmd == "create":
+            if not a.title.strip():
+                raise ValueError("Provide a nonempty title.")
+            row = {"title": a.title, "project": bound_project(a.project), "requested_model": model}
+            return request("create", row, json.dumps(dict(title=a.title, message=a.message, model=model)))
     rows = chats(a.project, getattr(a, "search", ""))
     if a.cmd == "list":
         return rows
     row = resolve(rows, a.target)
     if a.cmd == "read":
         return read_chat(row, a.limit, a.before)
+    if a.cmd == "send" and model:
+        return request("send_selected", {**row, "requested_model": model}, json.dumps(dict(message=a.message, model=model)))
     return request(a.cmd, row, getattr(a, "message", ""))
 
 

@@ -5,7 +5,7 @@
 <h1 align="center">codex-antigravity-bridge</h1>
 
 <p align="center">
-  Read and message existing chats in either direction between OpenAI Codex Desktop and Google Antigravity App.
+  Create chats, select models, read replies and send follow-ups between OpenAI Codex Desktop and Google Antigravity App in the background.
 </p>
 
 <p align="center">
@@ -20,15 +20,15 @@ Most Codex MCP bridges spawn a brand-new, headless `codex exec` subprocess that 
 
 | Start in | Use | Target |
 |---|---|---|
-| Antigravity or another stdio MCP client | `codex-chat` MCP tools | An existing local Codex Desktop chat |
-| Codex Desktop | `antigravity-chat` skill | An existing local Antigravity App chat, including one in another project |
+| Antigravity or another stdio MCP client | `codex-chat` MCP tools | Create a standalone or project chat in Codex Desktop, or contact an existing chat |
+| Codex Desktop | `antigravity-chat` skill | Create an App chat in the sidecar's project, or contact an existing chat across projects |
 
 The `codex-chat` plugin connects to your existing Codex Desktop projects and chats:
 
 - **Read-only local state inspection**: Queries `~/.codex/state_5.sqlite` (read-only mode) and `~/.codex/sessions/*.jsonl` to list registered projects, search chats by title, and read paginated thread history.
 - **Live GUI thread handoff**: Queues follow-up messages straight into an existing Codex Desktop thread via `codex queue --thread <id> --message=... --resume`, so you can watch Codex reply inside the Codex Desktop UI and seamlessly take over at any time.
 - **Zero external dependencies**: Pure Python 3.10+ standard library stdio JSON-RPC 2.0 MCP server (`mcp_server.py`).
-- **Native Antigravity Plugin packaging**: Ships with `plugin.json`, `mcp_config.json`, `SKILL.md`, and `assets/logo.svg`, allowing one-time **"Always allow"** approval under Antigravity's **Tool Permissions → Plugin permissions** instead of repeated sandbox escape prompts.
+- **Desktop chat creation** uses the local Codex App Server to start a persistent chat and its first turn with optional model and reasoning effort.
 
 ## Exposed MCP Tools
 
@@ -38,6 +38,7 @@ The `codex-chat` plugin connects to your existing Codex Desktop projects and cha
 | `codex_list` | Yes | List or search chat threads in a project (`project` path or `project_name`). |
 | `codex_read` | Yes | Read recent messages from a chat thread by exact title or ID (`limit`, `before` pagination). |
 | `codex_send` | No | Queue a message into an existing Codex Desktop thread and return the CLI receipt/warnings. |
+| `codex_create` | No | Create a chat with `title` and first `message`. Accepts one optional project selector, `model` and `effort`. |
 
 ## Quick Start
 
@@ -60,9 +61,23 @@ If Antigravity uses a different `PATH` than your terminal (for example, Anaconda
 .\install.ps1 -PythonPath "D:\anaconda3\python.exe"
 ```
 
-Then open a new Antigravity conversation (or restart the app):
-1. Check **Customizations → Installed → Plugins** — **Codex Chat** will appear automatically.
-2. The first time each tool runs (`codex_projects`, `codex_list`, `codex_read`, `codex_send`), click **Always allow** on the prompt. All granted tools are saved under **Settings → General → Tool Permissions → Plugin permissions**, eliminating future prompts across all conversations.
+Find **Codex Chat** under **Customizations → Installed → Plugins**. After an upgrade, refresh the tool list at **Settings → MCP Servers → codex-chat → ⋮ → Restart**.
+
+### Create a Codex chat and grant project permission
+
+In Antigravity, ask “Create a standalone Codex chat called Abstract review using gpt-6.2-astra with low reasoning effort. Ask it to wait for my abstract.” The `codex_create` arguments are
+
+```json
+{"title":"Abstract review","message":"Wait for my abstract.","model":"gpt-6.2-astra","effort":"low"}
+```
+
+To place the chat in a registered Codex project, add `"project_name":"Research"` or its absolute root as `project`. Omit both selectors for a standalone chat with its own working directory. Use its returned `cwd` as `project` and its `id` as `target` for `codex_read` or `codex_send`. Model and effort are validated against the account's model catalog. Queued follow-ups use the chat's existing settings.
+
+Grant `codex_create` in the **Antigravity project making the call**. Read and send permissions are separate. If the App reports `user denied permission`, check that project's tool permissions. For manual configuration, append the following string to the existing `permissionGrants.permissionGrants.allow` array in `~/.gemini/config/projects/<project-id>.json`, preserving other settings. Restarting MCP refreshes the tool definition. Its permission comes from the project grant. [Antigravity permissions](https://antigravity.google/docs/permissions/)
+
+```json
+"mcp(codex-chat_codex-chat/codex_create)"
+```
 
 ### Option 2: Use with Any Stdio MCP Client
 
@@ -98,12 +113,21 @@ For a custom App installation, pass `--language-server "C:\path\to\Antigravity\r
 
 In Codex, ask: **“Use antigravity-chat to read the last three messages in the Antigravity project Research, chat Manuscript review.”** To send, specify the recipient and text. The skill reads saved App transcripts and sends via the App's background sidecar. Keep Antigravity running for delivery. A receipt records submission; reading the same chat confirms the message and any reply. To turn off delivery, disable the sidecar in Antigravity. [Google's sidecar documentation](https://antigravity.google/docs/sidecars/)
 
+To create an Antigravity chat, ask Codex to “Start an Antigravity chat called Abstract review on Gemini 4 Hydrogen at its lowest thinking level. Ask it to wait for my abstract.” From the skill's directory, the equivalent is
+
+```powershell
+python -X utf8 scripts/chat.py create --title "Abstract review" --message "Wait for my abstract." --model gemini-4-hydrogen --effort low
+python -X utf8 scripts/chat.py read "<returned chat ID>" --limit 2
+```
+
+Creation uses the project bound to `codex-chat-delivery`. Restart that sidecar in Antigravity if it reports an older worker after upgrading. For existing chats, `send` accepts the same model options across projects. The helper supports `low/medium/high/xhigh` for Gemini 4 Hydrogen and Neon, and `low/medium/high` for Carbon. Pass the full account-available variant ID for other models, including Claude. Antigravity can fall back to Flash when a requested variant is unavailable. Compare the receipt's `requested_model` with the assistant message's `model` field in `read`. If the receipt is uncertain, check the chat title or receipt ID before retrying. [Antigravity models and thinking levels](https://antigravity.google/docs/models/)
+
 ## Codex MCP implementation
 
 - SQLite is always opened strictly read-only (`?mode=ro`) with a 5-second lock timeout so it never corrupts or blocks Codex Desktop's WAL database.
 - Rollout `.jsonl` paths are validated to reside inside `~/.codex/sessions` or `~/.codex/archived_sessions` and match the target thread ID.
 - `codex_send` runs `codex queue` with `stdin=DEVNULL` and captured `stdout`/`stderr`, preventing CLI output from corrupting the MCP stdio JSON-RPC stream while preserving receipts and wake warnings in the tool response.
-- Every read/write call requires an explicit `project` path or `project_name` so a globally spawned MCP server can never accidentally target the wrong workspace.
+- Listing, reading and queuing messages require an explicit `project` path or `project_name`. Creation accepts an optional project selector.
 
 ## Running Tests
 
