@@ -43,9 +43,9 @@ def install(codex_home, config_dir, language_server):
     registration["enabled"] = True
     definition = {
         "display_name": "Codex chat delivery",
-        "description": "Deliver a message to the selected existing Antigravity App chat.",
+        "description": "Create Antigravity App chats and deliver messages to existing chats.",
         "command": sys.executable,
-        "args": ["-B", "-X", "utf8", str(script), "worker"],
+        "args": ["-B", "-X", "utf8", str(script), "worker", "--protocol", "3"],
         "env": {"ANTIGRAVITY_CHAT_LANGUAGE_SERVER": str(server)},
         "restart_policy": "on-failure",
     }

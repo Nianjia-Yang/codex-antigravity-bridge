@@ -46,7 +46,8 @@ class AntigravityChatTests(unittest.TestCase):
             (config / "sidecars" / installer.SIDECAR / "sidecar.json").read_bytes()
         )
         self.assertEqual(manifest["env"]["ANTIGRAVITY_CHAT_LANGUAGE_SERVER"], str(server))
-        self.assertEqual(Path(manifest["args"][-2]).read_bytes(), SCRIPT.read_bytes())
+        self.assertEqual(Path(manifest["args"][3]).read_bytes(), SCRIPT.read_bytes())
+        self.assertEqual(manifest["args"][4:], ["worker", "--protocol", "3"])
         self.assertTrue((skill / "SKILL.md").is_file())
 
     def test_project_selection_and_visible_messages(self):
@@ -95,6 +96,12 @@ class AntigravityChatTests(unittest.TestCase):
                 "Check the figure",
             )
 
+    def test_thinking_level_and_exact_variant(self):
+        self.assertEqual(chat.app_model("gemini-4-hydrogen", "low"), "gemini-4-hydrogen-low")
+        self.assertEqual(chat.app_model("example-variant", None), "example-variant")
+        with self.assertRaises(ValueError):
+            chat.app_model("gemini-4-carbon", "xhigh")
+
     def test_worker_routes_message_to_exact_id_and_returns_receipt(self):
         broker = self.root / "queue.sqlite"
         observed = self.root / "call.json"
@@ -108,6 +115,8 @@ fn.__globals__['BROKER'] = Path(sys.argv[2])
 os.environ['ANTIGRAVITY_LS_ADDRESS'] = 'test'
 def agentapi(args, **kwargs):
     Path(sys.argv[3]).write_text(json.dumps(args), encoding='utf-8')
+    if args[2] == 'new-conversation':
+        return subprocess.CompletedProcess(args, 0, json.dumps({'conversationId':sys.argv[4]}).encode(), b'')
     return subprocess.CompletedProcess(args, 0, b'{}', b'')
 with patch.object(subprocess, 'run', agentapi), patch.object(subprocess,'CREATE_NO_WINDOW',0,create=True):
     fn()
@@ -118,7 +127,7 @@ with patch.object(subprocess, 'run', agentapi), patch.object(subprocess,'CREATE_
             with self.assertRaises(ValueError):
                 chat.request("send", row, body)
             proc = subprocess.Popen(
-                [sys.executable, "-c", worker, str(SCRIPT), str(broker), str(observed)]
+                [sys.executable, "-c", worker, str(SCRIPT), str(broker), str(observed), row["id"]]
             )
             try:
                 deadline = time.monotonic() + 10
@@ -144,6 +153,14 @@ with patch.object(subprocess, 'run', agentapi), patch.object(subprocess,'CREATE_
                         ).fetchone(),
                         (row["id"], "submitted", None),
                     )
+                variant = "gemini-4-hydrogen-low"
+                create = chat.request("create", {"title": "Review"}, json.dumps(dict(title="Review", message=body, model=variant)))
+                self.assertEqual(create["id"], row["id"])
+                self.assertEqual(json.loads(observed.read_text(encoding="utf-8"))[2:],
+                                 ["new-conversation", "--title=Review", "--model=" + variant, "--", body])
+                chat.request("send_selected", row, json.dumps(dict(message=body, model=variant)))
+                self.assertEqual(json.loads(observed.read_text(encoding="utf-8"))[2:],
+                                 ["send-message", "--as-user", "--model=" + variant, row["id"], body])
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)

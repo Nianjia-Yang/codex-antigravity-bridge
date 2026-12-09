@@ -46,16 +46,18 @@ Copy-Item -LiteralPath (Join-Path $RepoRoot "assets\logo.svg") -Destination (Joi
 Copy-Item -LiteralPath (Join-Path $RepoRoot "skills\codex-chat\SKILL.md") -Destination (Join-Path $PluginDir "skills\codex-chat\SKILL.md") -Force
 Copy-Item -LiteralPath (Join-Path $RepoRoot "skills\codex-chat\history.py") -Destination (Join-Path $PluginDir "skills\codex-chat\history.py") -Force
 Copy-Item -LiteralPath (Join-Path $RepoRoot "skills\codex-chat\mcp_server.py") -Destination (Join-Path $PluginDir "skills\codex-chat\mcp_server.py") -Force
+Copy-Item -LiteralPath (Join-Path $RepoRoot "skills\codex-chat\create_chat.py") -Destination (Join-Path $PluginDir "skills\codex-chat\create_chat.py") -Force
 
 $ServerScript = Join-Path $PluginDir "skills\codex-chat\mcp_server.py"
 $McpConfig = @{
     mcpServers = @{
         "codex-chat" = @{
             command = $PythonPath
-            args = @("-X", "utf8", "-u", $ServerScript)
+            args = @("-B", "-X", "utf8", "-u", $ServerScript)
+            tools = @{ codex_create = @{ eager = $true } }
         }
     }
-} | ConvertTo-Json -Depth 5
+} | ConvertTo-Json -Depth 8
 
 [System.IO.File]::WriteAllText(
     (Join-Path $PluginDir "mcp_config.json"),
@@ -69,4 +71,4 @@ if ($IncludeAntigravityChat) {
     if ($LASTEXITCODE -ne 0) { throw "antigravity-chat installation failed." }
 }
 Write-Host "Python executable: $PythonPath"
-Write-Host "Next: restart or open a new Antigravity conversation, and click 'Always allow' once per tool."
+Write-Host "In Antigravity, restart the codex-chat MCP server and configure the tools you need in the calling project's permissions."

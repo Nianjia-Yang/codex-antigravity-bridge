@@ -15,7 +15,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import history  # noqa: E402
 
-SERVER_INFO = {"name": "codex-chat", "version": "1.0.0"}
+SERVER_INFO = {"name": "codex-chat", "version": "1.2.0"}
 SUPPORTED_PROTOCOL_VERSIONS = (
     "2025-11-25",
     "2025-06-18",
@@ -154,6 +154,24 @@ TOOLS: list[dict[str, Any]] = [
             "idempotentHint": False,
             "openWorldHint": False,
         },
+    },
+    {
+        "name": "codex_create",
+        "description": "Create a Codex Desktop chat and start its first turn. Omit project and project_name for a standalone chat.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "project": {"type": "string", "description": "Absolute registered project root."},
+                "project_name": {"type": "string", "description": "Registered project name."},
+                "title": {"type": "string", "minLength": 1},
+                "message": {"type": "string", "minLength": 1},
+                "model": {"type": "string", "minLength": 1, "description": "Optional Codex model ID."},
+                "effort": {"type": "string", "minLength": 1, "description": "Optional reasoning effort supported by the selected Codex model."},
+            },
+            "required": ["title", "message"],
+        },
+        "annotations": {"readOnlyHint": False, "idempotentHint": False, "destructiveHint": False},
     },
 ]
 
@@ -346,7 +364,39 @@ def handle_codex_send(args: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def handle_codex_create(args: dict[str, Any]) -> dict[str, Any]:
+    from create_chat import launch
+
+    title, message = args.get("title"), args.get("message")
+    if not all(isinstance(value, str) and value.strip() for value in (title, message)):
+        raise ValueError("Provide a title and the first message.")
+    model, effort = args.get("model"), args.get("effort")
+    for field in (model, effort):
+        if field is not None and (not isinstance(field, str) or not field.strip()):
+            raise ValueError("Model and effort must be nonempty strings.")
+    if "project" not in args and "project_name" not in args:
+        return launch(None, None, title.strip(), message, model, effort)
+    project, name = validate_scope(args.get("project"), args.get("project_name"))
+    if project and not Path(project).is_absolute():
+        raise ValueError("Provide an absolute project root.")
+    db = open_codex_db()
+    try:
+        root = resolve_project(db, project, name)
+        matches = {
+            pid for pid, path, label in db.execute(
+                "SELECT r.project_id,r.path,p.name FROM project_roots r JOIN projects p ON r.project_id=p.id"
+            ) if Path(history.regular_path(path)).resolve() == root
+            and (name is None or label.casefold() == name.casefold())
+        }
+    finally:
+        db.close()
+    if len(matches) != 1:
+        raise ValueError("Could not identify a unique registered project. Check codex_projects.")
+    return launch(root, matches.pop(), title.strip(), message, model, effort)
+
+
 TOOL_HANDLERS = {
+    "codex_create": handle_codex_create,
     "codex_projects": handle_codex_projects,
     "codex_list": handle_codex_list,
     "codex_read": handle_codex_read,

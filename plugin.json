@@ -1,10 +1,11 @@
 {
   "name": "codex-chat",
   "displayName": "Codex Chat",
-  "description": "Connect to existing local Codex Desktop projects and GUI threads: list projects/chats, read conversation history, and queue follow-up messages directly into live threads.",
+  "description": "Create project or standalone Codex Desktop chats with optional model and reasoning effort, read conversations, and send follow-ups.",
   "logo": "assets/logo.svg",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "suggestedPrompts": [
+    "Create a named chat in my Codex Desktop project and send the first message",
     "List all local Codex Desktop projects",
     "Show recent Codex chats for the current workspace",
     "Send a follow-up task to an existing Codex thread and check the receipt"

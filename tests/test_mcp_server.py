@@ -20,6 +20,7 @@ if str(SERVER_DIR) not in sys.path:
 
 import history  # noqa: E402
 import mcp_server  # noqa: E402
+import create_chat  # noqa: E402
 
 
 def create_mock_codex_home(root: Path) -> tuple[Path, Path]:
@@ -213,7 +214,7 @@ class TestCodexDesktopMCP(unittest.TestCase):
             tool_names = [t["name"] for t in responses[2]["result"]["tools"]]
             self.assertEqual(
                 tool_names,
-                ["codex_projects", "codex_list", "codex_read", "codex_send"],
+                ["codex_projects", "codex_list", "codex_read", "codex_send", "codex_create"],
             )
 
             # codex_projects
@@ -270,6 +271,34 @@ class TestCodexDesktopMCP(unittest.TestCase):
             self.assertIn("--thread", called_cmd)
             self.assertIn("thread-1", called_cmd)
             self.assertIn("--resume", called_cmd)
+
+    def test_create_standalone_and_registered_project(self):
+        args = dict(title="Review", message="Read this", model="test-model", effort="low")
+        with tempfile.TemporaryDirectory() as tmp:
+            codex_home, project_dir = create_mock_codex_home(Path(tmp))
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(codex_home)}), mock.patch.object(create_chat, "launch") as launch:
+                mcp_server.handle_codex_create(args)
+                launch.assert_called_once_with(None, None, "Review", "Read this", "test-model", "low")
+                mcp_server.handle_codex_create(dict(args, project_name="DemoProject"))
+                launch.assert_called_with(project_dir, "p1", "Review", "Read this", "test-model", "low")
+                for scope in ({"project": tmp}, {"project_name": "absent"}, {"project": tmp, "project_name": "DemoProject"}):
+                    with self.assertRaises(ValueError):
+                        mcp_server.handle_codex_create(dict(args, **scope))
+                self.assertEqual(launch.call_count, 2)
+
+    def test_model_catalog_and_title_retry(self):
+        model = {"id": "swift", "model": "swift", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}
+        rpc = mock.Mock(side_effect=[{"data": [], "nextCursor": "2"}, {"data": [model]}])
+        catalog = create_chat.model_choices(rpc)
+        create_chat.check_selection(catalog, "swift", "low")
+        for choice in (("absent", "low"), ("swift", "xhigh")):
+            with self.assertRaises(ValueError):
+                create_chat.check_selection(catalog, *choice)
+        rpc = mock.Mock(side_effect=[RuntimeError("rollout is empty"), {}])
+        with mock.patch.object(create_chat.time, "sleep"):
+            self.assertIsNone(create_chat.set_chat_title(rpc, "id", "Review"))
+        self.assertEqual(rpc.call_args_list, [mock.call("thread/name/set", {"threadId": "id", "name": "Review"})] * 2)
+        self.assertIn("denied", create_chat.set_chat_title(mock.Mock(side_effect=RuntimeError("denied")), "id", "Review"))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
   "mcpServers": {
     "codex-chat": {
       "command": "python",
+      "tools": {"codex_create": {"eager": true}},
       "args": [
         "-X",
         "utf8",
