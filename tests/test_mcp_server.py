@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -124,6 +125,100 @@ def create_mock_codex_home(root: Path) -> tuple[Path, Path]:
 
 
 class TestCodexDesktopMCP(unittest.TestCase):
+    def test_index_still_points_to_uncompressed_log(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            try:
+                import zstandard as zstd
+            except ImportError:
+                self.skipTest("No Zstandard reader installed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home, project = create_mock_codex_home(Path(tmp))
+            path = home / "sessions" / "rollout-thread-1.jsonl"
+            compressed = path.with_suffix(".jsonl.zst")
+            with zstd.open(compressed, "wb") as stream:
+                stream.write(path.read_bytes())
+            with mock.patch.object(history, "codex_dir", return_value=home):
+                row = dict(id="thread-1", rollout_path=str(path))
+                self.assertEqual(history.stored_file(row), path.resolve())
+                path.unlink()
+                self.assertEqual(history.stored_file(row), compressed.resolve())
+                result = mcp_server.handle_codex_read(dict(project=str(project), target="thread-1"))
+                self.assertEqual(result["total_messages"], 4)
+                self.assertEqual(result["messages"][-1]["text"], "Second reply")
+
+    def test_rewritten_segment_requires_zero_ordinal_without_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            thread_id = str(uuid.uuid4())
+            path = Path(tmp) / f"rollout-rewrite-{thread_id}_{uuid.uuid4()}.jsonl"
+            header = {"ordinal": 0, "type": "session_meta", "payload": {"id": thread_id}}
+            event = {"type": "event_msg", "payload": {"type": "user_message", "message": "Kept"}}
+            path.write_text(json.dumps(header) + "\n" + json.dumps(event) + "\n", encoding="utf-8")
+            self.assertEqual([m["text"] for m in history.visible_messages(path)], ["Kept"])
+            header["ordinal"] = 5
+            path.write_text(json.dumps(header) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                history.visible_messages(path)
+
+    def test_segmented_history_matches_visible_turns_across_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, project = create_mock_codex_home(Path(tmp))
+            thread_id = str(uuid.uuid4())
+            segment_id = str(uuid.uuid4())
+            original = home / "sessions" / f"rollout-earlier-{thread_id}.jsonl"
+            active = home / "sessions" / f"rollout-later-{thread_id}_{segment_id}.jsonl"
+
+            def line(index, kind, payload):
+                record = {"ordinal": index, "type": kind, "payload": payload}
+                return (json.dumps(record, ensure_ascii=False) + "\n").encode()
+
+            prefix = (
+                line(0, "session_meta", {"id": thread_id})
+                + line(1, "event_msg", {"type": "user_message", "message": "第一轮"})
+                + line(2, "event_msg", {"type": "agent_message", "message": "Original reply"})
+            )
+            original.write_bytes(
+                prefix + line(3, "event_msg", {"type": "user_message", "message": "Discarded"})
+            )
+            base = {"thread_id": thread_id, "end_ordinal_exclusive": 3, "end_byte_offset": len(prefix)}
+
+            def write_segment(meta_id, boundary):
+                active.write_bytes(
+                    line(3, "session_meta", {"id": meta_id, "history_base": boundary})
+                    + line(4, "event_msg", {"type": "task_started"})
+                    + line(5, "event_msg", {"type": "user_message", "message": "Revised"})
+                    + line(6, "event_msg", {"type": "agent_message", "message": "Latest reply"})
+                    + b'{"partial":'
+                )
+
+            write_segment(thread_id, base)
+            db = sqlite3.connect(home / "state_5.sqlite")
+            with db:
+                db.execute("UPDATE threads SET id=?, rollout_path=?", (thread_id, str(active)))
+            db.close()
+            args = dict(project=str(project), target=thread_id, limit=2)
+            with mock.patch.object(history, "codex_dir", return_value=home):
+                latest = mcp_server.handle_codex_read(args)
+                earlier = mcp_server.handle_codex_read(dict(args, before=latest["next_before"]))
+                self.assertEqual(latest["total_messages"], 4)
+                self.assertEqual([m["text"] for m in latest["messages"]], ["Revised", "Latest reply"])
+                self.assertEqual([m["text"] for m in earlier["messages"]], ["第一轮", "Original reply"])
+                with self.assertRaises(ValueError):
+                    history.stored_file(dict(id=segment_id, rollout_path=str(active)))
+                with self.assertRaises(ValueError):
+                    history.stored_file(dict(id=thread_id, rollout_path=str(project / active.name)))
+                for meta_id, boundary in (
+                    (segment_id, base),
+                    (thread_id, dict(base, thread_id=segment_id)),
+                    (thread_id, dict(base, end_byte_offset=len(prefix) + 1)),
+                    (thread_id, dict(base, end_ordinal_exclusive=4)),
+                ):
+                    write_segment(meta_id, boundary)
+                    with self.assertRaises(ValueError):
+                        mcp_server.handle_codex_read(args)
+
     def test_stdio_protocol_and_read_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -27,7 +27,7 @@
 
 - **只读读取桌面端本地状态**：以只读模式查询 `~/.codex/state_5.sqlite` 和 `~/.codex/sessions/*.jsonl`，支持列出已登记项目、按标题搜索聊天以及向上翻页读取历史消息。
 - **直接往桌面端现有对话入队续聊**：调用 Codex 桌面版自带的 `codex queue --thread <id> --message=... --resume`，把任务直接排进已有线程，桌面端实时可见完整回复，人机可随时接力。
-- **纯 Python 标准库零依赖**：无需 `pip install`，即装即用，启动快、无 stdio 污染。
+- **分段聊天记录**。按 Codex 保存的分界点合并原始记录和当前分段，向前翻页可读到分段前的消息，已撤销的内容会被排除。
 - **权限按工具配置**。可只在需要操作 Codex 的反重力项目中允许新建聊天。
 
 ## 提供的 MCP 工具
@@ -44,7 +44,7 @@
 
 ### 环境要求
 
-- **Python 3.10+**
+- **Python 3.10+**。普通 `.jsonl` 记录只需标准库。读取 `.jsonl.zst` 压缩记录时，可使用[支持 Zstandard 的 Python 3.14 及以上版本](https://docs.python.org/3.14/library/compression.zstd.html)，或用运行 `codex-chat` 的解释器执行 `python -m pip install zstandard`。
 - 已安装本机 **OpenAI Codex Desktop**（主要在 Windows `OpenAI.Codex` 桌面版测试；macOS/Linux 会自动回退查找 `PATH` 中的 `codex`）
 
 ### 方式一：安装为 Google Antigravity 全局插件（Windows）
@@ -61,7 +61,26 @@ cd codex-antigravity-bridge
 .\install.ps1 -PythonPath "D:\anaconda3\python.exe"
 ```
 
-在 **Customizations → Installed → Plugins** 中查看 **Codex Chat**。升级后，在 **Settings → MCP Servers → codex-chat → ⋮ → Restart** 刷新工具列表。
+在 **Customizations → Installed → Plugins** 中查看 **Codex Chat**。
+
+### 升级并验证分段聊天读取
+
+如果 `codex_list` 能找到聊天，但 `codex_read` 报“聊天文件名与所选聊天 ID 不匹配”，请升级到 **1.2.1 或更高版本**。部分 Codex 记录的文件名以 `<聊天 ID>_<分段 ID>.jsonl` 结尾。读取和续聊都使用 `codex_list` 返回的聊天 ID。如果索引中的 `.jsonl` 文件已经移除，插件会再检查同一目录下的同名 `.jsonl.zst` 压缩文件。
+
+在已克隆仓库的 `main` 分支运行以下命令，更新反重力插件。首次安装时如果指定过 `-PythonPath` 或 `-PluginDir`，升级时沿用相同参数。
+
+```powershell
+git pull --ff-only
+.\install.ps1
+```
+
+在反重力中打开 **Settings → MCP Servers → codex-chat → ⋮ → Restart**，重启服务。跨项目读取时，给 `codex_read` 传入目标项目名和完整聊天标题或 ID。例如，读取“研究”项目中《论文审阅》的最近 10 条消息可用以下参数。
+
+```json
+{"project_name":"研究","target":"论文审阅","limit":10}
+```
+
+如果返回的 `next_before` 是数字，下次调用时把它作为 `before` 传入。向前翻页核对分段前的消息，再对照 Codex 桌面版确认最新回复。
 
 ### 新建 Codex 聊天和配置权限
 

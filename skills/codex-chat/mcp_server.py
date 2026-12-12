@@ -15,7 +15,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import history  # noqa: E402
 
-SERVER_INFO = {"name": "codex-chat", "version": "1.2.0"}
+SERVER_INFO = {"name": "codex-chat", "version": "1.2.1"}
 SUPPORTED_PROTOCOL_VERSIONS = (
     "2025-11-25",
     "2025-06-18",
