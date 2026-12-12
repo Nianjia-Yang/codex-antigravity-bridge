@@ -27,7 +27,7 @@ The `codex-chat` plugin connects to your existing Codex Desktop projects and cha
 
 - **Read-only local state inspection**: Queries `~/.codex/state_5.sqlite` (read-only mode) and `~/.codex/sessions/*.jsonl` to list registered projects, search chats by title, and read paginated thread history.
 - **Live GUI thread handoff**: Queues follow-up messages straight into an existing Codex Desktop thread via `codex queue --thread <id> --message=... --resume`, so you can watch Codex reply inside the Codex Desktop UI and seamlessly take over at any time.
-- **Zero external dependencies**: Pure Python 3.10+ standard library stdio JSON-RPC 2.0 MCP server (`mcp_server.py`).
+- **Segmented history** uses the boundary saved by Codex to join the original log and the current segment. Earlier messages remain available when paging back, and discarded turns stay out of the results.
 - **Desktop chat creation** uses the local Codex App Server to start a persistent chat and its first turn with optional model and reasoning effort.
 
 ## Exposed MCP Tools
@@ -44,7 +44,7 @@ The `codex-chat` plugin connects to your existing Codex Desktop projects and cha
 
 ### Prerequisites
 
-- **Python 3.10+**
+- **Python 3.10+** with the standard library for ordinary `.jsonl` logs. For compressed `.jsonl.zst` logs, use [Python 3.14+ with Zstandard support](https://docs.python.org/3.14/library/compression.zstd.html) or run `python -m pip install zstandard` with the interpreter that runs `codex-chat`.
 - **OpenAI Codex Desktop** installed locally (primarily tested on Windows `OpenAI.Codex` AppX package; also falls back to `codex` on `PATH` on macOS/Linux)
 
 ### Option 1: Install as a Google Antigravity Plugin (Windows)
@@ -61,7 +61,26 @@ If Antigravity uses a different `PATH` than your terminal (for example, Anaconda
 .\install.ps1 -PythonPath "D:\anaconda3\python.exe"
 ```
 
-Find **Codex Chat** under **Customizations → Installed → Plugins**. After an upgrade, refresh the tool list at **Settings → MCP Servers → codex-chat → ⋮ → Restart**.
+Find **Codex Chat** under **Customizations → Installed → Plugins**.
+
+### Upgrade and verify segmented chat history
+
+If `codex_list` finds a chat but `codex_read` reports “Chat rollout filename does not match the selected thread ID”, upgrade to **1.2.1 or later**. Some Codex logs end in `<thread-id>_<segment-id>.jsonl`. Use the chat ID returned by `codex_list` for both reading and sending. When the indexed `.jsonl` file is missing, the reader also checks for its exact `.jsonl.zst` counterpart.
+
+From the repository's `main` branch, update the Antigravity plugin. Repeat any custom `-PythonPath` or `-PluginDir` arguments used during installation.
+
+```powershell
+git pull --ff-only
+.\install.ps1
+```
+
+In Antigravity, select **Settings → MCP Servers → codex-chat → ⋮ → Restart**. To verify cross-project reading, call `codex_read` with the destination project's name and an exact chat title or ID. This example reads the latest ten messages.
+
+```json
+{"project_name":"Research","target":"Manuscript review","limit":10}
+```
+
+When `next_before` is a number, pass it as `before` in the next call. Check that the earlier page includes messages from before the split and that the latest page matches Codex Desktop.
 
 ### Create a Codex chat and grant project permission
 
@@ -125,7 +144,7 @@ Creation uses the project bound to `codex-chat-delivery`. Restart that sidecar i
 ## Codex MCP implementation
 
 - SQLite is always opened strictly read-only (`?mode=ro`) with a 5-second lock timeout so it never corrupts or blocks Codex Desktop's WAL database.
-- Rollout `.jsonl` paths are validated to reside inside `~/.codex/sessions` or `~/.codex/archived_sessions` and match the target thread ID.
+- The reader checks paths under `~/.codex/sessions` or `~/.codex/archived_sessions` and matches the selected thread ID. For segmented chats it validates both logs and follows the recorded history boundary to exclude discarded turns.
 - `codex_send` runs `codex queue` with `stdin=DEVNULL` and captured `stdout`/`stderr`, preventing CLI output from corrupting the MCP stdio JSON-RPC stream while preserving receipts and wake warnings in the tool response.
 - Listing, reading and queuing messages require an explicit `project` path or `project_name`. Creation accepts an optional project selector.
 
